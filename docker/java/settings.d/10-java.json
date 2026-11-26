@@ -1,0 +1,20 @@
+{
+  "extensions.allowed": {
+    "redhat.java": true,
+    "vscjava.vscode-java-debug": true
+  },
+  "java.jdt.ls.java.home": "/opt/java/openjdk",
+  "java.jdt.ls.vmargs": "-XX:+UseParallelGC -XX:GCTimeRatio=4 -XX:AdaptiveSizePolicyWeight=90 -Dsun.zip.disableMemoryMapping=true -Xmx1G -Xms100m",
+  "java.configuration.runtimes": [
+    { "name": "JavaSE-21", "path": "/opt/java/openjdk", "default": true }
+  ],
+  "java.import.gradle.wrapper.enabled": false,
+  "java.import.gradle.home": "/opt/gradle",
+  "java.import.gradle.offline.enabled": true,
+  "java.import.maven.offline.enabled": true,
+  "java.configuration.checkProjectSettingsExclusions": false,
+  "java.help.firstView": "none",
+  "java.help.showReleaseNotes": false,
+  "java.showBuildStatusOnStart.enabled": "notification",
+  "redhat.telemetry.enabled": false
+}

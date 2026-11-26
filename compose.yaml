@@ -1,0 +1,54 @@
+# Next-Exam programming mode – demo sandbox
+#
+#   docker compose build          # builds nextexam/base + nextexam/java
+#   docker compose up -d java     # starts the sandbox (no network!)
+#
+# The Electron app (./app) connects to code-server through a docker-exec/socat
+# tunnel – there are intentionally NO published ports.
+
+name: nextexam-programming-demo
+
+services:
+  # Shared base image (code-server, socat, lockdown settings).
+  # Build-only: scale 0 → `docker compose up` never starts a container for it.
+  base:
+    image: nextexam/base:dev
+    build:
+      context: ./docker/base
+    scale: 0
+    network_mode: none
+
+  java:
+    image: nextexam/java:21-dev
+    build:
+      context: ./docker/java
+      additional_contexts:
+        base: service:base
+      args:
+        BASE_IMAGE: base
+    container_name: nextexam-java-demo
+
+    # --- sandbox -------------------------------------------------------------
+    network_mode: none            # no internet, no LAN, no host
+    read_only: true               # immutable root fs
+    init: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 2g                 # code-server + jdt.ls + student JVM
+    cpus: 2
+    tmpfs:
+      - /tmp:rw,exec,size=256m,mode=1777
+      - /home/student:rw,exec,size=512m,uid=1000,gid=1000,mode=0700
+      - /run/code-server:rw,size=16m,uid=1000,gid=1000,mode=0700
+
+    # --- the ONLY host path: the student's code ------------------------------
+    working_dir: /workspace
+    volumes:
+      - type: bind
+        source: ./code
+        target: /workspace
+
+    restart: "no"
