@@ -17,9 +17,11 @@ import Docker from 'dockerode'
 import net from 'node:net'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { PassThrough, type Duplex } from 'node:stream'
+import type { ExecFn } from './watchdog'
 
 export const TOKEN_COOKIE = 'nextexam_tkn'
 const SOCKET_PATH = '/run/code-server/code-server.sock'
+export const WORKSPACE_PATH = '/workspace'
 const MAX_HEADER_BYTES = 64 * 1024
 
 export interface IdeSession {
@@ -36,6 +38,53 @@ export function createDockerClient(): Docker {
   return new Docker({ socketPath: '/var/run/docker.sock' })
 }
 
+/**
+ * Connects to the sandbox container and refuses to use it unless it is
+ * isolated: no network and no host path mounted (the workspace must be a
+ * tmpfs, so student files never exist on the host file system).
+ */
+export async function inspectSandbox(
+  docker: Docker,
+  containerName: string
+): Promise<{ container: Docker.Container; info: Docker.ContainerInspectInfo }> {
+  await docker.ping().catch((err) => {
+    throw new Error(`Docker Engine not reachable – is Docker running? (${errMsg(err)})`)
+  })
+
+  const container = docker.getContainer(containerName)
+  const info = await container.inspect().catch(() => {
+    throw new Error(
+      `Container "${containerName}" not found. ` +
+        'Run "docker compose up -d java" in the demo folder first.'
+    )
+  })
+
+  if (info.HostConfig?.NetworkMode !== 'none') {
+    throw new Error(
+      `Refusing to connect: container "${containerName}" has network mode ` +
+        `"${info.HostConfig?.NetworkMode}" (expected "none").`
+    )
+  }
+  const hostMounts = (info.Mounts ?? []).filter((m) =>
+    ['bind', 'volume', 'npipe'].includes((m as { Type?: string }).Type ?? 'bind')
+  )
+  if (hostMounts.length > 0) {
+    throw new Error(
+      `Refusing to connect: container "${containerName}" mounts host storage at ` +
+        `${hostMounts.map((m) => m.Destination).join(', ')}. ` +
+        'Recreate it with "docker compose up -d --force-recreate java".'
+    )
+  }
+  const tmpfs = (info.HostConfig as { Tmpfs?: Record<string, string> }).Tmpfs ?? {}
+  if (!(WORKSPACE_PATH in tmpfs)) {
+    throw new Error(
+      `Refusing to connect: ${WORKSPACE_PATH} in "${containerName}" is not a tmpfs. ` +
+        'Recreate it with "docker compose up -d --force-recreate java".'
+    )
+  }
+  return { container, info }
+}
+
 export class SandboxTunnel {
   private server?: net.Server
   private readonly sockets = new Set<net.Socket>()
@@ -43,35 +92,17 @@ export class SandboxTunnel {
 
   constructor(
     private readonly docker: Docker,
-    private readonly containerName: string
+    private readonly containerName: string,
+    /** All execs go through the watchdog so they count as "own" execs. */
+    private readonly exec: ExecFn
   ) {}
 
   get current(): IdeSession | undefined {
     return this.session
   }
 
-  async start(): Promise<IdeSession> {
+  async start(container: Docker.Container): Promise<IdeSession> {
     if (this.session) return this.session
-
-    await this.docker.ping().catch((err) => {
-      throw new Error(`Docker Engine not reachable – is Docker running? (${errMsg(err)})`)
-    })
-
-    const container = this.docker.getContainer(this.containerName)
-    const info = await container.inspect().catch(() => {
-      throw new Error(
-        `Container "${this.containerName}" not found. ` +
-          'Run "docker compose up -d java" in the demo folder first.'
-      )
-    })
-
-    if (info.HostConfig?.NetworkMode !== 'none') {
-      throw new Error(
-        `Refusing to connect: container "${this.containerName}" has network mode ` +
-          `"${info.HostConfig?.NetworkMode}" (expected "none").`
-      )
-    }
-    if (!info.State?.Running) await container.start()
 
     await this.waitForSocket(container)
 
@@ -110,7 +141,7 @@ export class SandboxTunnel {
   }
 
   private async execExitCode(container: Docker.Container, cmd: string[]): Promise<number> {
-    const exec = await container.exec({ Cmd: cmd, AttachStdout: true, AttachStderr: true })
+    const exec = await this.exec(container, { Cmd: cmd, AttachStdout: true, AttachStderr: true })
     const stream = await exec.start({})
     await new Promise<void>((resolve) => {
       stream.on('end', resolve)
@@ -160,7 +191,7 @@ export class SandboxTunnel {
     container: Docker.Container,
     head: Buffer
   ): Promise<void> {
-    const exec = await container.exec({
+    const exec = await this.exec(container, {
       Cmd: ['socat', '-', `UNIX-CONNECT:${SOCKET_PATH}`],
       AttachStdin: true,
       AttachStdout: true,

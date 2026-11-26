@@ -118,3 +118,27 @@ code {
   padding: 2px 6px;
   border-radius: 3px;
 }
+
+.topbar .snapshot {
+  opacity: 0.75;
+  font-size: 12px;
+}
+
+.topbar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.alerts {
+  flex: none;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 12px;
+  background: #8a6d1f;
+  color: #fff;
+}
+
+.alerts.critical {
+  background: #a12622;
+}
